@@ -5,15 +5,21 @@
 // USD per million tokens. Cache writes are priced from `input` (1.25x for the
 // 5-minute cache, 2x for the 1-hour cache); cache reads have their own rate.
 // Most specific patterns first: the first match wins.
+// `long` holds the higher prices a model charges for a request whose prompt
+// (input, cache writes and cache reads together) is over `over` tokens.
+// Source: https://platform.claude.com/docs/en/about-claude/pricing
 const PRICES = [
+  [/^(fable|mythos)-5-2/, { input: 8, output: 40, cacheRead: 0.2 }],
   [/^(fable|mythos)-5-1/, { input: 10, output: 50, cacheRead: 0.25 }],
   [/^(fable|mythos)-5/, { input: 10, output: 50, cacheRead: 1 }],
   [/^opus-5-5/, { input: 4, output: 20, cacheRead: 0.2 }],
   [/^opus-(5|4-[5-9])/, { input: 5, output: 25, cacheRead: 0.5 }],
   [/^opus-4/, { input: 15, output: 75, cacheRead: 1.5 }],
   [/^(3-opus|opus-3)/, { input: 15, output: 75, cacheRead: 1.5 }],
+  [/^sonnet-5-5/, { input: 2, output: 10, cacheRead: 0.1 }],
   [/^sonnet-5/, { input: 2, output: 10, cacheRead: 0.2 }],
   [/^(sonnet-4|3-7-sonnet|3-5-sonnet)/, { input: 3, output: 15, cacheRead: 0.3 }],
+  [/^haiku-5-5/, { input: 0.1, output: 0.5, cacheRead: 0.01, long: { over: 100_000, input: 0.5, output: 2.5, cacheRead: 0.05 } }],
   [/^haiku-4/, { input: 1, output: 5, cacheRead: 0.1 }],
   [/^(3-5-haiku|haiku-3-5)/, { input: 0.8, output: 4, cacheRead: 0.08 }],
   [/^(3-haiku|haiku-3)/, { input: 0.25, output: 1.25, cacheRead: 0.03 }],
@@ -33,8 +39,10 @@ export function priceFor(model) {
 
 // Cost of one response in USD, or null when the model has no known price.
 export function responseCost({ model, usage: u, speed, webSearches = 0 }) {
-  const p = priceFor(model);
+  let p = priceFor(model);
   if (!p) return null;
+  // Each request is priced on its own: over the threshold, every token of it pays the higher prices.
+  if (p.long && (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0) > p.long.over) p = p.long;
   // Older transcripts only have the cache-write total: price it as 5-minute writes.
   const w1h = u.cache_write_1h ?? 0;
   const w5m = u.cache_write_5m ?? Math.max(0, u.cache_creation_input_tokens - w1h);

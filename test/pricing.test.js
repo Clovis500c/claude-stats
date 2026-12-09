@@ -13,7 +13,24 @@ test('model ids resolve to their price, whatever the prefix or suffix', () => {
   assert.equal(priceFor('claude-3-5-haiku-20241022').input, 0.8);
   assert.equal(priceFor('claude-fable-5-1').cacheRead, 0.25);
   assert.equal(priceFor('claude-fable-5').cacheRead, 1);
+  assert.deepEqual(priceFor('claude-fable-5-2'), { input: 8, output: 40, cacheRead: 0.2 });
+  assert.equal(priceFor('claude-mythos-5-2').output, 40);
+  assert.equal(priceFor('claude-sonnet-5-5').cacheRead, 0.1);
+  assert.equal(priceFor('claude-sonnet-5').cacheRead, 0.2);
+  assert.equal(priceFor('claude-haiku-5-5').input, 0.1);
+  assert.equal(priceFor('claude-haiku-4-5').input, 1);
   assert.equal(priceFor('<synthetic>'), null);
+});
+
+test('Haiku 5.5 charges more for a request whose prompt is over 100,000 tokens', () => {
+  const cost = (u) => +responseCost({ model: 'claude-haiku-5-5', usage: usage(u) }).toFixed(6);
+  // 1M output on a short prompt
+  assert.equal(cost({ input_tokens: 1000, output_tokens: 1e6 }), 0.5001);
+  // exactly at the threshold: still the lower prices (0.1 × 0.1M)
+  assert.equal(cost({ input_tokens: 100_000 }), 0.01);
+  // cache reads and writes count toward the prompt length, and the whole request pays the higher prices:
+  // 10k input × 0.5 + 40k 5m-writes × 0.625 + 60k reads × 0.05 + 1M output × 2.5
+  assert.equal(cost({ input_tokens: 10_000, cache_creation_input_tokens: 40_000, cache_read_input_tokens: 60_000, output_tokens: 1e6 }), 2.533);
 });
 
 test('each token kind is priced at its own rate', () => {

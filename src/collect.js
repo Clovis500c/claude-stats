@@ -52,10 +52,56 @@ export const slimUsage = (u) => ({
   cache_read_input_tokens: u.cache_read_input_tokens || 0,
 });
 
+// ---- which repository a line was written in ---------------------------------
+
+const repoNames = new Map(); // cwd → name, the lookups touch the disk
+const WORKTREE = /[\\/]\.claude[\\/]worktrees[\\/][^\\/]+.*$/; // Claude Code's own worktrees live inside the repository
+const within = (p, dir) => { const r = path.relative(dir, p); return !r.startsWith('..') && !path.isAbsolute(r); };
+
+// Folders whose name says nothing about a project: the home folder and above,
+// temp folders, and app data or dot folders inside the home folder.
+function anonymous(dir) {
+  const home = os.homedir();
+  if (within(home, dir) || within(dir, os.tmpdir())) return true;
+  return within(dir, home) && path.relative(home, dir).split(path.sep).some((s) => s.startsWith('.') || s === 'AppData' || s === 'Library');
+}
+
+// How Claude Code names a session's folder under projects/: its starting directory, flattened.
+const projectKey = (dir) => dir.replace(/[^a-zA-Z0-9]/g, '-').toLowerCase();
+
+// Name of the repository a working directory belongs to: the folder holding
+// `.git`, found by walking up (a worktree counts for its main repository).
+// Without git, the folder the session was started in (`project` is the name of
+// its folder under projects/), else the directory itself. Null when no name
+// would mean anything.
+export function repoName(cwd, project = '') {
+  if (!cwd) return null;
+  const key = `${project}\n${cwd}`;
+  if (repoNames.has(key)) return repoNames.get(key);
+  const home = os.homedir();
+  const start = path.resolve(cwd.replace(WORKTREE, ''));
+  let root = null, started = null;
+  for (let d = start; path.relative(home, d) && d !== path.dirname(d); d = path.dirname(d)) {
+    const git = path.join(d, '.git');
+    if (fs.existsSync(git)) {
+      root = d;
+      // a linked worktree's .git is a file pointing into the main repository
+      try { root = /^gitdir:\s*(.+?)[\\/]\.git[\\/]worktrees[\\/]/m.exec(fs.readFileSync(git, 'utf8'))?.[1] ?? d; } catch { /* a folder: the repository itself */ }
+      break;
+    }
+    if (projectKey(d) === project.toLowerCase()) started = d;
+  }
+  // a repository is named wherever it lives; a plain folder only when its name means something
+  const dir = root ?? started ?? start;
+  const name = ((root || !anonymous(dir)) && path.basename(dir)) || null;
+  repoNames.set(key, name);
+  return name;
+}
+
 // One file → compact records (timestamps in ms, no text). Kept per file so an
 // unchanged transcript is never read again: see loadEvents' cache.
 //   m message · l usage line · p prompt · r response line · t tool call
-function parseTranscript(text) {
+function parseTranscript(text, project) {
   const recs = [];
   for (const line of text.split('\n')) {
     if (!line) continue;
@@ -66,7 +112,12 @@ function parseTranscript(text) {
     if (Number.isNaN(ts)) continue;
 
     if ((o.type === 'user' || o.type === 'assistant') && !o.isSidechain) recs.push({ k: 'm', ts, s: o.sessionId });
-    if (o.type === 'assistant' && o.message?.usage) recs.push({ k: 'l', ts, model: o.message.model, usage: slimUsage(o.message.usage) });
+    if (o.type === 'assistant' && o.message?.usage) {
+      const l = { k: 'l', ts, model: o.message.model, usage: slimUsage(o.message.usage) };
+      const repo = repoName(o.cwd, project);
+      if (repo) l.repo = repo; // only when known, so records survive a JSON round trip unchanged
+      recs.push(l);
+    }
     if (o.isSidechain && o.type !== 'assistant') continue; // subagent prompts are not the user's
     if (o.type === 'user' && !o.isMeta && o.uuid) {
       const t = promptText(o);
@@ -102,7 +153,7 @@ function assemble(recs) {
   const lines = []; // every assistant line's usage, subagents included
   for (const r of recs) {
     if (r.k === 'm') messages.push({ ts: new Date(r.ts), session: r.s });
-    else if (r.k === 'l') lines.push({ ts: new Date(r.ts), model: r.model, usage: r.usage });
+    else if (r.k === 'l') lines.push({ ts: new Date(r.ts), model: r.model, usage: r.usage, ...(r.repo && { repo: r.repo }) });
     else if (r.k === 'p') {
       if (!prompts.has(r.id)) prompts.set(r.id, { id: r.id, ts: new Date(r.ts), session: r.s });
     } else if (r.k === 't') {
@@ -136,7 +187,7 @@ function assemble(recs) {
 }
 
 // Returns { prompts: [{id, ts, session}], responses: [{id, ts, session, model, usage, speed, webSearches, sidechain}], tools: [{id, ts, name}],
-//           messages: [{ts, session}], lines: [{ts, model, usage}] }
+//           messages: [{ts, session}], lines: [{ts, model, usage, repo?}] }
 // The ids (line uuid, response id, tool_use id) let several computers' events be merged without double counting.
 // Subagent (sidechain) responses are kept for the cost estimate but left out of the stats.
 // messages and lines are the raw, app-style counts (see top of file).
@@ -154,7 +205,8 @@ export function loadEvents(dir = path.join(claudeDir(), 'projects'), cache = {},
     if (!hit || hit.mtimeMs !== st.mtimeMs || hit.size !== st.size) {
       let text;
       try { text = fs.readFileSync(file, 'utf8'); } catch { continue; }
-      hit = cache[file] = { mtimeMs: st.mtimeMs, size: st.size, recs: parseTranscript(text) };
+      // projects/<session's starting directory, flattened>/…/<file>.jsonl
+      hit = cache[file] = { mtimeMs: st.mtimeMs, size: st.size, recs: parseTranscript(text, path.relative(dir, file).split(path.sep)[0]) };
       stats.changed++;
     }
     seen.add(file);
@@ -169,16 +221,19 @@ export function loadEvents(dir = path.join(claudeDir(), 'projects'), cache = {},
 }
 
 // The parse cache lives on this computer only (never in the synced folder).
+// Bump the version whenever the records change shape: older caches are read again.
+const CACHE_VERSION = 2; // 2: usage lines carry their repository
+
 export function readCache(file, dir) {
   try {
     const data = JSON.parse(zlib.gunzipSync(fs.readFileSync(file)));
-    return data.version === 1 && data.dir === dir ? data.files : {};
+    return data.version === CACHE_VERSION && data.dir === dir ? data.files : {};
   } catch { return {}; }
 }
 
 export function writeCache(file, dir, files) {
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, zlib.gzipSync(JSON.stringify({ version: 1, dir, files })));
+  fs.writeFileSync(tmp, zlib.gzipSync(JSON.stringify({ version: CACHE_VERSION, dir, files })));
   fs.renameSync(tmp, file);
 }
 
@@ -226,6 +281,7 @@ export function aggregate({ prompts, responses, tools = [], messages = prompts, 
 
   const tokens = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };
   const models = new Map();
+  const repos = new Map(); // repository → tokens processed there
   for (const e of R) {
     sessions.add(e.session);
     activeDays.add(dayKey(e.ts));
@@ -237,6 +293,11 @@ export function aggregate({ prompts, responses, tools = [], messages = prompts, 
     tokens.cacheWrite += u.cache_creation_input_tokens || 0;
     tokens.cacheRead += u.cache_read_input_tokens || 0;
     if (e.model && !e.model.startsWith('<')) models.set(e.model, (models.get(e.model) || 0) + (u.output_tokens || 0));
+    if (e.repo) {
+      const k = e.repo.toLowerCase(); // the same folder can be spelled two ways on a case-insensitive disk
+      const r = repos.get(k) || repos.set(k, { repo: e.repo, tokens: 0 }).get(k);
+      r.tokens += (u.input_tokens || 0) + (u.output_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+    }
   }
 
   const toolCounts = new Map();
@@ -251,6 +312,7 @@ export function aggregate({ prompts, responses, tools = [], messages = prompts, 
     toolCalls: T.length,
     topTools: [...toolCounts.entries()].sort((a, b) => b[1] - a[1]),
     models: byModel.map(([model, output]) => ({ model, output })),
+    repos: [...repos.values()].sort((a, b) => b.tokens - a.tokens),
     longestStreak: longestStreak(activeDays),
     sessions: sessions.size,
     prompts: P.length,

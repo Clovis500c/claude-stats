@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { loadEvents, aggregate, dailyCounts, claudeDir, readCache, writeCache } from '../src/collect.js';
 import { syncEvents, isStale, machineName, exclusive } from '../src/sync.js';
 import { installHooks, uninstallHooks, hookCommand, onPath, settingsFile } from '../src/hook.js';
-import { renderCard, PALETTES, SECTIONS, TILES, DEFAULT_TILES, parseColor, prettyModel, compact } from '../src/render.js';
+import { renderCard, PALETTES, SECTIONS, TILES, DEFAULT_TILES, parseColor, prettyModel, compact, spendTier } from '../src/render.js';
 import { getToken, currentUser, putFile } from '../src/github.js';
 import { totalCost, COST_PERIODS } from '../src/pricing.js';
 import { schedule, unschedule, isDue, markPushed, FREQUENCIES } from '../src/schedule.js';
@@ -49,6 +49,9 @@ Look
   --transparent            no card background
   --cost                   add a banner with what your usage would cost at API prices (off by default)
   --cost-period 30d|5m|1y  window of that banner: last 30 days, 5 months or 12 months (default: 30d)
+  --repos                  add a chart of the repositories most tokens were spent in (off by default:
+                           their names become public)
+  --repos-exclude <list>   repository names to leave out of that chart
   --dir <path>             folder inside the repo (default: claude-stats)
   --branch <name>          target branch (default: repo default)
   --out <dir>              local output folder for generate (default: .)
@@ -82,6 +85,8 @@ const { positionals, values: opt } = parseArgs({
     transparent: { type: 'boolean', default: false },
     cost: { type: 'boolean', default: false },
     'cost-period': { type: 'string', default: '30d' },
+    repos: { type: 'boolean', default: false },
+    'repos-exclude': { type: 'string' },
     help: { type: 'boolean', short: 'h' },
     version: { type: 'boolean', short: 'v' },
   },
@@ -131,7 +136,8 @@ function lookOptions() {
   const tiles = opt.tiles ? list(opt.tiles) : DEFAULT_TILES;
   const badTiles = tiles.filter((k) => !TILES.includes(k));
   if (badTiles.length) throw new Error(`Unknown tile(s) in --tiles: ${badTiles.join(', ')}. Available: ${TILES.join(', ')}`);
-  return { title: opt.title, palette: opt.palette, accent: opt.accent, weeks, hide, tiles, transparent: opt.transparent };
+  const repos = opt.repos ? { exclude: list(opt['repos-exclude']) } : null;
+  return { title: opt.title, palette: opt.palette, accent: opt.accent, weeks, hide, tiles, transparent: opt.transparent, repos };
 }
 
 // One line per computer when several are added up.
@@ -201,8 +207,8 @@ async function push() {
 const jobArgs = () => {
   const a = ['push', '--repo', opt.repo, '--theme', opt.theme, '--lang', opt.lang, '--range', opt.range, '--dir', opt.dir, '--name', opt.name];
   // Forward every option the user set, so the scheduled card looks the same.
-  for (const k of ['branch', 'title', 'palette', 'accent', 'weeks', 'tiles', 'hide', 'cost-period', 'sync-dir', 'machine']) if (opt[k] != null) a.push(`--${k}`, String(opt[k]));
-  for (const k of ['hide-tools', 'transparent', 'cost']) if (opt[k]) a.push(`--${k}`);
+  for (const k of ['branch', 'title', 'palette', 'accent', 'weeks', 'tiles', 'hide', 'cost-period', 'repos-exclude', 'sync-dir', 'machine']) if (opt[k] != null) a.push(`--${k}`, String(opt[k]));
+  for (const k of ['hide-tools', 'transparent', 'cost', 'repos']) if (opt[k]) a.push(`--${k}`);
   return a;
 };
 
@@ -235,6 +241,11 @@ async function setup() {
     opt.hide = hide === 'none' ? undefined : hide;
     opt.cost = (await ask('Show what your usage would cost at API prices? y/n', opt.cost ? 'y' : 'n')).toLowerCase().startsWith('y');
     if (opt.cost) opt['cost-period'] = await ask('Over the last 30d, 5m (5 months) or 1y (12 months)?', opt['cost-period']);
+    opt.repos = (await ask('Show the repositories most tokens were spent in? Their names become public. y/n', opt.repos ? 'y' : 'n')).toLowerCase().startsWith('y');
+    if (opt.repos) {
+      const skip = await ask('Repositories to leave out, comma-separated?', opt['repos-exclude'] || 'none');
+      opt['repos-exclude'] = skip === 'none' ? undefined : skip;
+    }
   }
   lookOptions(); // fail before publishing if an answer is invalid
 
@@ -298,7 +309,8 @@ function summary(stats, cost) {
     ['Tokens processed', compact(stats.tokensTotal)],
     ['Tool calls', n(stats.toolCalls)],
     ['Favorite model', prettyModel(stats.favoriteModel)],
-    [`Cost, last ${cost.period}`, `$${cost.usd.toFixed(2)} at API prices${cost.unpriced ? ` (${cost.unpriced} responses from unknown models not counted)` : ''}`],
+    [`Cost, last ${cost.period}`, `$${cost.usd.toFixed(2)} at API prices, ${spendTier(cost.usd).key} tier${cost.unpriced ? ` (${cost.unpriced} responses from unknown models not counted)` : ''}`],
+    ...stats.repos.slice(0, 5).map((r, i) => [i ? '' : 'Top repositories', `${r.repo}  ${compact(r.tokens)} tokens`]),
   ];
   const w = Math.max(...rows.map(([k]) => k.length));
   return rows.map(([k, v]) => `  ${k.padEnd(w)}  ${v}`).join('\n');
