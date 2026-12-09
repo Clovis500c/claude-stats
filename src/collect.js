@@ -54,7 +54,7 @@ export const slimUsage = (u) => ({
 
 // ---- which repository a line was written in ---------------------------------
 
-const repoNames = new Map(); // cwd → name, the lookups touch the disk
+const repoNames = new Map(); // cwd → { name, github? }, the lookups touch the disk
 const WORKTREE = /[\\/]\.claude[\\/]worktrees[\\/][^\\/]+.*$/; // Claude Code's own worktrees live inside the repository
 const within = (p, dir) => { const r = path.relative(dir, p); return !r.startsWith('..') && !path.isAbsolute(r); };
 
@@ -77,7 +77,29 @@ const projectKey = (dir) => dir.replace(/[^a-zA-Z0-9]/g, '-').toLowerCase();
 // Without git, the folder the session was started in (`project` is the name of
 // its folder under projects/), else the directory itself. Null when no name
 // would mean anything.
-export function repoName(cwd, project = '') {
+export const repoName = (cwd, project) => repoInfo(cwd, project)?.name ?? null;
+
+// "owner/name" of the GitHub repository a git remote URL points to (https, ssh or scp form), else null.
+export function githubSlug(url) {
+  const m = /github\.com[:/]+([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(String(url ?? '').trim());
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+
+// GitHub repository a local repository is pushed to: its `origin` remote, else
+// the first remote on GitHub. Read from .git/config, so nothing is run.
+function githubRemote(root) {
+  let config;
+  try { config = fs.readFileSync(path.join(root, '.git', 'config'), 'utf8'); } catch { return null; }
+  const remotes = [...config.matchAll(/^\[remote "([^"]+)"\]([^[]*)/gm)]
+    .map(([, name, body]) => ({ name, slug: githubSlug(/^\s*url\s*=\s*(.+)$/m.exec(body)?.[1]) }))
+    .filter((r) => r.slug);
+  return (remotes.find((r) => r.name === 'origin') ?? remotes[0])?.slug ?? null;
+}
+
+// { name, github? } for a working directory, or null when no name would mean
+// anything. `github` ("owner/name") is what lets the card tell a public
+// repository from a private one; a folder without it is treated as private.
+export function repoInfo(cwd, project = '') {
   if (!cwd) return null;
   const key = `${project}\n${cwd}`;
   if (repoNames.has(key)) return repoNames.get(key);
@@ -97,8 +119,10 @@ export function repoName(cwd, project = '') {
   // a repository is named wherever it lives; a plain folder only when its name means something
   const dir = root ?? started ?? start;
   const name = ((root || !anonymous(dir)) && path.basename(dir)) || null;
-  repoNames.set(key, name);
-  return name;
+  const github = name && root ? githubRemote(root) : null;
+  const info = name ? (github ? { name, github } : { name }) : null;
+  repoNames.set(key, info);
+  return info;
 }
 
 // One file → compact records (timestamps in ms, no text). Kept per file so an
@@ -117,8 +141,10 @@ function parseTranscript(text, project) {
     if ((o.type === 'user' || o.type === 'assistant') && !o.isSidechain) recs.push({ k: 'm', ts, s: o.sessionId });
     if (o.type === 'assistant' && o.message?.usage) {
       const l = { k: 'l', ts, model: o.message.model, usage: slimUsage(o.message.usage) };
-      const repo = repoName(o.cwd, project);
-      if (repo) l.repo = repo; // only when known, so records survive a JSON round trip unchanged
+      // only what is known, so records survive a JSON round trip unchanged
+      const repo = repoInfo(o.cwd, project);
+      if (repo) l.repo = repo.name;
+      if (repo?.github) l.gh = repo.github;
       recs.push(l);
     }
     if (o.isSidechain && o.type !== 'assistant') continue; // subagent prompts are not the user's
@@ -156,7 +182,7 @@ function assemble(recs) {
   const lines = []; // every assistant line's usage, subagents included
   for (const r of recs) {
     if (r.k === 'm') messages.push({ ts: new Date(r.ts), session: r.s });
-    else if (r.k === 'l') lines.push({ ts: new Date(r.ts), model: r.model, usage: r.usage, ...(r.repo && { repo: r.repo }) });
+    else if (r.k === 'l') lines.push({ ts: new Date(r.ts), model: r.model, usage: r.usage, ...(r.repo && { repo: r.repo }), ...(r.gh && { github: r.gh }) });
     else if (r.k === 'p') {
       if (!prompts.has(r.id)) prompts.set(r.id, { id: r.id, ts: new Date(r.ts), session: r.s });
     } else if (r.k === 't') {
@@ -190,7 +216,7 @@ function assemble(recs) {
 }
 
 // Returns { prompts: [{id, ts, session}], responses: [{id, ts, session, model, usage, speed, webSearches, sidechain}], tools: [{id, ts, name}],
-//           messages: [{ts, session}], lines: [{ts, model, usage, repo?}] }
+//           messages: [{ts, session}], lines: [{ts, model, usage, repo?, github?}] }
 // The ids (line uuid, response id, tool_use id) let several computers' events be merged without double counting.
 // Subagent (sidechain) responses are kept for the cost estimate but left out of the stats.
 // messages and lines are the raw, app-style counts (see top of file).
@@ -225,7 +251,7 @@ export function loadEvents(dir = path.join(claudeDir(), 'projects'), cache = {},
 
 // The parse cache lives on this computer only (never in the synced folder).
 // Bump the version whenever the records change shape: older caches are read again.
-const CACHE_VERSION = 2; // 2: usage lines carry their repository
+const CACHE_VERSION = 3; // 2: usage lines carry their repository · 3: and its GitHub remote
 
 export function readCache(file, dir) {
   try {
@@ -299,6 +325,7 @@ export function aggregate({ prompts, responses, tools = [], messages = prompts, 
     if (e.repo) {
       const k = e.repo.toLowerCase(); // the same folder can be spelled two ways on a case-insensitive disk
       const r = repos.get(k) || repos.set(k, { repo: e.repo, tokens: 0 }).get(k);
+      if (e.github && !r.github) r.github = e.github; // known as soon as one line has it (a remote added later, another computer)
       r.tokens += (u.input_tokens || 0) + (u.output_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
     }
   }

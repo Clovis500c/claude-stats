@@ -10,7 +10,7 @@ import { loadEvents, aggregate, dailyCounts, claudeDir, readCache, writeCache } 
 import { syncEvents, isStale, machineName, exclusive } from '../src/sync.js';
 import { installHooks, uninstallHooks, hookCommand, onPath, settingsFile } from '../src/hook.js';
 import { renderCard, PALETTES, SECTIONS, TILES, DEFAULT_TILES, parseColor, prettyModel, compact, spendTier } from '../src/render.js';
-import { getToken, currentUser, putFile } from '../src/github.js';
+import { getToken, currentUser, putFile, publicRepos } from '../src/github.js';
 import { totalCost, COST_PERIODS } from '../src/pricing.js';
 import { schedule, unschedule, isDue, markPushed, FREQUENCIES } from '../src/schedule.js';
 
@@ -50,7 +50,8 @@ Look
   --cost                   add a banner with what your usage would cost at API prices (off by default)
   --cost-period 30d|5m|1y  window of that banner: last 30 days, 5 months or 12 months (default: 30d)
   --repos                  add a chart of the repositories most tokens were spent in (off by default:
-                           their names become public)
+                           their names become public); only repositories that are public on GitHub
+  --repos-private          also show private repositories and folders that are not on GitHub
   --repos-exclude <list>   repository names to leave out of that chart
   --dir <path>             folder inside the repo (default: claude-stats)
   --branch <name>          target branch (default: repo default)
@@ -86,6 +87,7 @@ const { positionals, values: opt } = parseArgs({
     cost: { type: 'boolean', default: false },
     'cost-period': { type: 'string', default: '30d' },
     repos: { type: 'boolean', default: false },
+    'repos-private': { type: 'boolean', default: false },
     'repos-exclude': { type: 'string' },
     help: { type: 'boolean', short: 'h' },
     version: { type: 'boolean', short: 'v' },
@@ -147,7 +149,26 @@ const machinesRecap = ({ machines, skipped, error }) =>
     .concat(error ? [`  ! could not save this PC's snapshot: ${error}`] : [])
     .join('\n');
 
-function build() {
+// Repositories whose visibility is looked up: the chart shows 5, so this leaves room for private ones in between.
+const REPO_CHECKS = 20;
+
+// What the repositories chart may show. By default only repositories that are
+// public on GitHub: a private repository, or a folder that is not on GitHub at
+// all, would put a name on a public profile that nobody can see otherwise.
+async function chartRepos(repos) {
+  const skip = list(opt['repos-exclude']).map((n) => n.toLowerCase());
+  const kept = repos.filter((r) => !skip.includes(r.repo.toLowerCase()));
+  if (opt['repos-private']) return kept;
+  const onGitHub = kept.filter((r) => r.github).slice(0, REPO_CHECKS);
+  if (!onGitHub.length) return [];
+  let token;
+  try { token = getToken(); } catch { /* public repositories can be checked without one */ }
+  const { open, failed } = await publicRepos(onGitHub.map((r) => r.github), token);
+  if (failed.length) console.error(`! Could not check ${failed.length} repositor${failed.length === 1 ? 'y' : 'ies'} on GitHub (${failed[0].reason}): left out of the chart this time.`);
+  return onGitHub.filter((r) => open.has(r.github.toLowerCase()));
+}
+
+async function build() {
   const look = lookOptions();
   const local = localEvents();
   const synced = opt['sync-dir'] ? syncEvents(local, syncOpts()) : null;
@@ -157,12 +178,13 @@ function build() {
   const stats = aggregate(events, opt.range);
   const counts = dailyCounts(events);
   const cost = totalCost(events, { period: opt['cost-period'] });
-  const card = (theme) => renderCard(stats, counts, { ...look, lang: opt.lang, theme, name: opt.name, cost: opt.cost ? cost : null });
+  const shown = opt.repos ? await chartRepos(stats.repos) : [];
+  const card = (theme) => renderCard({ ...stats, repos: shown }, counts, { ...look, lang: opt.lang, theme, name: opt.name, cost: opt.cost ? cost : null });
   // auto = dark + light files, picked by the visitor's theme in the README
   const files = opt.theme === 'auto'
     ? { 'claude-stats.svg': card('dark'), 'claude-stats-light.svg': card('light') }
     : { 'claude-stats.svg': card(opt.theme === 'light' ? 'light' : 'dark') };
-  return { stats, cost, files };
+  return { stats, cost, files, shown };
 }
 
 function snippet(repo, dir, branch = 'HEAD') {
@@ -193,7 +215,7 @@ async function push() {
   }
   const token = getToken();
   const repo = await resolveRepo(token);
-  const { files } = build();
+  const { files } = await build();
   let changed = 0;
   for (const [name, svg] of Object.entries(files)) {
     const p = path.posix.join(opt.dir, name);
@@ -208,7 +230,7 @@ const jobArgs = () => {
   const a = ['push', '--repo', opt.repo, '--theme', opt.theme, '--lang', opt.lang, '--range', opt.range, '--dir', opt.dir, '--name', opt.name];
   // Forward every option the user set, so the scheduled card looks the same.
   for (const k of ['branch', 'title', 'palette', 'accent', 'weeks', 'tiles', 'hide', 'cost-period', 'repos-exclude', 'sync-dir', 'machine']) if (opt[k] != null) a.push(`--${k}`, String(opt[k]));
-  for (const k of ['hide-tools', 'transparent', 'cost', 'repos']) if (opt[k]) a.push(`--${k}`);
+  for (const k of ['hide-tools', 'transparent', 'cost', 'repos', 'repos-private']) if (opt[k]) a.push(`--${k}`);
   return a;
 };
 
@@ -243,6 +265,7 @@ async function setup() {
     if (opt.cost) opt['cost-period'] = await ask('Over the last 30d, 5m (5 months) or 1y (12 months)?', opt['cost-period']);
     opt.repos = (await ask('Show the repositories most tokens were spent in? Their names become public. y/n', opt.repos ? 'y' : 'n')).toLowerCase().startsWith('y');
     if (opt.repos) {
+      opt['repos-private'] = (await ask('Also show private repositories and folders that are not on GitHub? y/n', opt['repos-private'] ? 'y' : 'n')).toLowerCase().startsWith('y');
       const skip = await ask('Repositories to leave out, comma-separated?', opt['repos-exclude'] || 'none');
       opt['repos-exclude'] = skip === 'none' ? undefined : skip;
     }
@@ -298,7 +321,7 @@ function installSyncHooks() {
 }
 
 // Short human-readable recap printed after a local render.
-function summary(stats, cost) {
+function summary(stats, cost, shown) {
   const n = (x) => x.toLocaleString('en-US');
   const rows = [
     ['Sessions', n(stats.sessions)],
@@ -310,7 +333,8 @@ function summary(stats, cost) {
     ['Tool calls', n(stats.toolCalls)],
     ['Favorite model', prettyModel(stats.favoriteModel)],
     [`Cost, last ${cost.period}`, `$${cost.usd.toFixed(2)} at API prices, ${spendTier(cost.usd).key} tier${cost.unpriced ? ` (${cost.unpriced} responses from unknown models not counted)` : ''}`],
-    ...stats.repos.slice(0, 5).map((r, i) => [i ? '' : 'Top repositories', `${r.repo}  ${compact(r.tokens)} tokens`]),
+    // every repository found, so the names can be checked before publishing
+    ...stats.repos.slice(0, 8).map((r, i) => [i ? '' : 'Top repositories', `${r.repo}  ${compact(r.tokens)} tokens${!opt.repos || shown.includes(r) ? '' : '  (not in the chart: excluded, private or not on GitHub)'}`]),
   ];
   const w = Math.max(...rows.map(([k]) => k.length));
   return rows.map(([k, v]) => `  ${k.padEnd(w)}  ${v}`).join('\n');
@@ -327,11 +351,11 @@ async function main() {
   if (opt.help || cmd === 'help') return console.log(HELP);
   switch (cmd) {
     case 'generate': {
-      const { stats, cost, files } = build();
+      const { stats, cost, files, shown } = await build();
       fs.mkdirSync(opt.out, { recursive: true });
       for (const [name, svg] of Object.entries(files)) fs.writeFileSync(path.join(opt.out, name), svg);
       console.log(`✔ Wrote ${Object.keys(files).join(', ')} to ${path.resolve(opt.out)}`);
-      console.log(summary(stats, cost));
+      console.log(summary(stats, cost, shown));
       break;
     }
     case 'push': await push(); break;

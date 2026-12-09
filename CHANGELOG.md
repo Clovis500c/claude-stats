@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `--repos-private`: also show private repositories and folders that are not on GitHub in the repositories chart. Also asked by `setup` and remembered by the automatic refresh.
+
+### Changed
+- The repositories chart (`--repos`) now only shows repositories that are public on GitHub, unless `--repos-private` is given: a card that showed private repositories or plain folders drops them at its next refresh. Visibility is read from each repository's GitHub remote and checked with the GitHub API when the card is rendered; a repository that cannot be checked is left out.
+- A local run prints the top 8 repositories and says which ones are not in the chart.
+- The parse cache is rebuilt once after the update (about 15 s), to learn each repository's GitHub remote.
+
 ## [0.11.1] - 2026-12-09
 
 ### Fixed

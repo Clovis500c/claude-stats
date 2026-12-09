@@ -27,6 +27,29 @@ async function api(token, method, url, body) {
   return res.json();
 }
 
+// Which of these "owner/name" repositories are public on GitHub.
+// Returns { open: Set of lower-cased slugs, failed: [{ slug, reason }] }. A
+// repository that is private, deleted or could not be checked is never in
+// `open`: when in doubt, a name stays off a public card.
+// `token` is optional: it only raises the rate limit (60 requests an hour without one).
+export async function publicRepos(slugs, token, fetchFn = fetch) {
+  const open = new Set(), failed = [];
+  await Promise.all([...new Set(slugs.map((s) => s.toLowerCase()))].map(async (slug) => {
+    try {
+      const res = await fetchFn(`https://api.github.com/repos/${slug.split('/').map(encodeURIComponent).join('/')}`, {
+        headers: { ...(token && { Authorization: `Bearer ${token}` }), Accept: 'application/vnd.github+json', 'User-Agent': 'claude-stats' },
+        signal: AbortSignal.timeout(10e3),
+      });
+      if (res.status === 404) return; // private (seen without access) or gone
+      if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
+      if ((await res.json()).private === false) open.add(slug);
+    } catch (e) {
+      failed.push({ slug, reason: e.message });
+    }
+  }));
+  return { open, failed };
+}
+
 export async function currentUser(token) {
   return (await api(token, 'GET', '/user')).login;
 }

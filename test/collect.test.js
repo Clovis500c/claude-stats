@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loadEvents, aggregate, dailyCounts, readCache, writeCache, repoName } from '../src/collect.js';
+import { loadEvents, aggregate, dailyCounts, readCache, writeCache, repoName, repoInfo, githubSlug } from '../src/collect.js';
 import { totalCost } from '../src/pricing.js';
 
 // Writes one transcript file and returns the projects folder holding it.
@@ -89,6 +89,41 @@ test('a working directory is named after its repository', () => {
   assert.equal(repoName(os.homedir()), null);
   assert.equal(repoName(path.dirname(os.homedir())), null);
   assert.equal(repoName(undefined), null);
+});
+
+test('a repository knows the GitHub repository it is pushed to', () => {
+  assert.equal(githubSlug('https://github.com/Octo/My-Repo.git'), 'Octo/My-Repo');
+  assert.equal(githubSlug('git@github.com:octo/my.repo.git\r'), 'octo/my.repo');
+  assert.equal(githubSlug('ssh://git@github.com/octo/repo/'), 'octo/repo');
+  assert.equal(githubSlug('https://gitlab.com/octo/repo.git'), null);
+  assert.equal(githubSlug(undefined), null);
+
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cuc-')));
+  const repo = (name, config) => {
+    fs.mkdirSync(path.join(root, name, '.git'), { recursive: true });
+    if (config != null) fs.writeFileSync(path.join(root, name, '.git', 'config'), config);
+    return path.join(root, name);
+  };
+  const remote = (name, url) => `[remote "${name}"]\r\n\turl = ${url}\r\n\tfetch = +refs/heads/*:refs/remotes/${name}/*\r\n`;
+  // origin wins over another remote, whatever the order
+  assert.deepEqual(repoInfo(repo('a', `[core]\n\tbare = false\n${remote('fork', 'https://github.com/me/fork.git')}${remote('origin', 'git@github.com:octo/a.git')}`)), { name: 'a', github: 'octo/a' });
+  assert.deepEqual(repoInfo(repo('b', remote('upstream', 'https://github.com/octo/b'))), { name: 'b', github: 'octo/b' });
+  // not on GitHub, no remote, no config: a name only, so it counts as private
+  assert.deepEqual(repoInfo(repo('c', remote('origin', 'https://gitlab.com/octo/c.git'))), { name: 'c' });
+  assert.deepEqual(repoInfo(repo('d', '[core]\n\tbare = false\n')), { name: 'd' });
+  assert.deepEqual(repoInfo(repo('e')), { name: 'e' });
+  // a subfolder gets its repository's remote
+  assert.deepEqual(repoInfo(path.join(root, 'a', 'src', 'deep')), { name: 'a', github: 'octo/a' });
+
+  // and the stats carry it, as soon as one line of the repository has it
+  const at = (name) => ({ cwd: path.join(root, name) });
+  const dir = fixture([
+    { ...assistant('m1', [{ type: 'text', text: 'a' }]), ...at('a') },
+    { ...assistant('m2', [{ type: 'text', text: 'b' }]), ...at('c') },
+  ]);
+  assert.deepEqual(aggregate(loadEvents(dir)).repos, [{ repo: 'a', tokens: 1115, github: 'octo/a' }, { repo: 'c', tokens: 1115 }]);
+  const merged = aggregate({ prompts: [], responses: [], lines: [{ ts: new Date(), usage, repo: 'x' }, { ts: new Date(), usage, repo: 'X', github: 'octo/x' }] });
+  assert.deepEqual(merged.repos, [{ repo: 'x', tokens: 2230, github: 'octo/x' }]);
 });
 
 test('tokens are added up per repository', () => {

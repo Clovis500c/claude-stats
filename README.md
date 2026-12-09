@@ -119,6 +119,7 @@ The setup will:
 | `--cost` | Adds a banner with what your usage would have cost at API prices (see [Spend banner](#spend-banner)) | off |
 | `--cost-period 30d\|5m\|1y` | Window of that banner: last 30 days, last 5 months or last 12 months | `30d` |
 | `--repos` | Adds a chart of the 5 repositories most tokens were spent in (see [Top repositories](#top-repositories)) | off |
+| `--repos-private` | Also show private repositories and folders that are not on GitHub in that chart (by default, only repositories that are public on GitHub) | off |
 | `--repos-exclude <list>` | Repository names to leave out of that chart | none |
 
 Available tiles: `sessions`, `messages`, `prompts`, `activeDays`, `streak`, `generated`, `toolCalls`, `peakHour`, `favorite`, `responses`, `processed`.
@@ -186,9 +187,9 @@ A job (Task Scheduler on Windows, cron on macOS and Linux) wakes up every hour a
 
 ## Privacy
 
-Only aggregated numbers end up in the SVG: counts, token totals, per-day prompt counts, model names and the names of your most-used tools. **No prompts, code, file names or project names ever leave your machine**, unless you turn on `--repos`, which shows the names of your 5 most-used repositories (see [Top repositories](#top-repositories)). Use `--hide tools` to leave tool names off the card. The spend banner is off by default, since it shows an amount of money on your public profile.
+Only aggregated numbers end up in the SVG: counts, token totals, per-day prompt counts, model names and the names of your most-used tools. **No prompts, code, file names or project names ever leave your machine**, unless you turn on `--repos`, which shows the names of your 5 most-used repositories: only those already public on GitHub, unless you add `--repos-private` (see [Top repositories](#top-repositories)). To tell which are public, it sends the `owner/name` of your most-used GitHub repositories to the GitHub API. Use `--hide tools` to leave tool names off the card. The spend banner is off by default, since it shows an amount of money on your public profile.
 
-With `--sync-dir`, the snapshot written to that folder holds the same kind of data plus timestamps, session ids, per-response token counts and the name of the repository each response was written in, never any prompt, code or file name. It stays in your folder and is only as private as the sync tool you chose.
+With `--sync-dir`, the snapshot written to that folder holds the same kind of data plus timestamps, session ids, per-response token counts and the name and GitHub remote of the repository each response was written in, never any prompt, code or file name. It stays in your folder and is only as private as the sync tool you chose.
 
 The GitHub token is read from `gh` or `GITHUB_TOKEN` at run time and is never stored by this tool. The only file it writes outside the output folder is `~/.claude-usage-chart.json`, which records the time of the last upload per repository.
 
@@ -250,7 +251,9 @@ Every response is filed under the working directory Claude Code was in when it w
 - without git, under the name of the folder the session was started in;
 - sessions run from your home folder, a temp folder or an app-data folder are not shown: they count in the total only.
 
-The chart is off by default because **it puts those folder names on your public profile**. Leave some out with `--repos-exclude client-x,secret-project`; the next ones take their place. A local `claude-stats` run (without `push`) prints the top 5, so you can check the names before publishing.
+**Only public repositories are shown by default.** A repository is shown when its `origin` remote (else its first GitHub remote) points to a repository that is public on GitHub; `claude-stats` asks the GitHub API for each of your most-used ones when it renders the card. A private repository, a repository hosted elsewhere, a folder without git, and one GitHub could not be asked about are all left out: when in doubt, a name stays off the card.
+
+`--repos-private` shows them all, public or not. **It puts those folder names on your public profile**, so check them first: a local `claude-stats --repos` run (without `push`) prints your top 8 and says which ones are not in the chart. Leave some out either way with `--repos-exclude client-x,secret-project`; the next ones take their place.
 
 <details>
 <summary><strong>The book comparison</strong></summary>
