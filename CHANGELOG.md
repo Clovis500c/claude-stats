@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-09
+
 ### Added
 - `--repos-private`: also show private repositories and folders that are not on GitHub in the repositories chart. Also asked by `setup` and remembered by the automatic refresh.
 
@@ -108,7 +110,8 @@ All notable changes to this project are documented here. The format follows
 - Configurable refresh frequency; de-duplicated, honest stats.
 - English and French cards, light/dark/auto themes, guided `setup`.
 
-[Unreleased]: https://github.com/Clovis500c/claude-stats/compare/v0.11.1...HEAD
+[Unreleased]: https://github.com/Clovis500c/claude-stats/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/Clovis500c/claude-stats/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/Clovis500c/claude-stats/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/Clovis500c/claude-stats/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/Clovis500c/claude-stats/compare/v0.10.0...v0.10.1
