@@ -39,6 +39,8 @@ Sessions, prompts, tokens, models, top tools and an activity heatmap — compute
 - **Complete overview** — sessions, prompts, active days, longest streak, generated tokens, tool calls, peak hour and favorite model.
 - **Activity heatmap** — prompts per day, from 8 to 52 weeks.
 - **Token and model breakdown** — what Claude wrote, what was added to context, what was re-read from cache, and the share of each model.
+- **Top repositories** — optional chart of the repositories most tokens were spent in.
+- **Tiered spend banner** — optional API value of your usage, on a banner that climbs through 14 tiers from Iron to Cosmic.
 - **Same numbers as the Claude app** — sessions, messages, tokens and peak hour are counted like the app's own stats card (see [below](#how-the-numbers-are-computed)).
 - **Fully customizable** — dark, light or auto theme, 6 heatmap palettes, accent color, title, tiles and sections.
 - **Automatic refresh** — from every hour to once a week, only committing when something changed.
@@ -116,6 +118,8 @@ The setup will:
 | `--transparent` | No card background | off |
 | `--cost` | Adds a banner with what your usage would have cost at API prices (see [Spend banner](#spend-banner)) | off |
 | `--cost-period 30d\|5m\|1y` | Window of that banner: last 30 days, last 5 months or last 12 months | `30d` |
+| `--repos` | Adds a chart of the 5 repositories most tokens were spent in (see [Top repositories](#top-repositories)) | off |
+| `--repos-exclude <list>` | Repository names to leave out of that chart | none |
 
 Available tiles: `sessions`, `messages`, `prompts`, `activeDays`, `streak`, `generated`, `toolCalls`, `peakHour`, `favorite`, `responses`, `processed`.
 
@@ -182,9 +186,9 @@ A job (Task Scheduler on Windows, cron on macOS and Linux) wakes up every hour a
 
 ## Privacy
 
-Only aggregated numbers end up in the SVG: counts, token totals, per-day prompt counts, model names and the names of your most-used tools. **No prompts, code, file names or project names ever leave your machine.** Use `--hide tools` to leave tool names off the card. The spend banner is off by default, since it shows an amount of money on your public profile.
+Only aggregated numbers end up in the SVG: counts, token totals, per-day prompt counts, model names and the names of your most-used tools. **No prompts, code, file names or project names ever leave your machine**, unless you turn on `--repos`, which shows the names of your 5 most-used repositories (see [Top repositories](#top-repositories)). Use `--hide tools` to leave tool names off the card. The spend banner is off by default, since it shows an amount of money on your public profile.
 
-With `--sync-dir`, the snapshot written to that folder holds the same kind of data plus timestamps, session ids and per-response token counts, never any prompt, code or file name. It stays in your folder and is only as private as the sync tool you chose.
+With `--sync-dir`, the snapshot written to that folder holds the same kind of data plus timestamps, session ids, per-response token counts and the name of the repository each response was written in, never any prompt, code or file name. It stays in your folder and is only as private as the sync tool you chose.
 
 The GitHub token is read from `gh` or `GITHUB_TOKEN` at run time and is never stored by this tool. The only file it writes outside the output folder is `~/.claude-usage-chart.json`, which records the time of the last upload per repository.
 
@@ -220,9 +224,33 @@ The spend banner is always de-duplicated: it estimates what was actually billed.
 
 `--cost` adds a banner with the cost of your Claude Code usage over the last 30 days, 5 months or 12 months (`--cost-period 30d|5m|1y`; months are calendar months), **estimated at Anthropic API list prices**, like Claude Code's own cost display. Each response is priced by model: input, cache writes (1.25× input for the 5-minute cache, 2× for the 1-hour cache), cache reads, output, fast mode (2×) and web searches ($10 per 1,000). Subagents are included.
 
-The banner's look climbs with the amount over the window you picked: **Bronze** (under $100), **Silver** ($100+), **Gold** ($500+, sparkles), **Diamond** ($1,500+) and **Legendary** ($5,000+, flowing rainbow). The glint and sparkles are animated, and stay still for visitors who prefer reduced motion.
+The banner's look climbs with the amount over the window you picked, through 14 tiers: metals, then gems, then flowing gradients. The glint and sparkles are animated, and stay still for visitors who prefer reduced motion.
+
+| Tier | From | Tier | From |
+|---|---:|---|---:|
+| Iron | $0 | Ruby | $3,500 |
+| Bronze | $25 | Amethyst | $5,000 |
+| Silver | $100 | Diamond | $7,500 |
+| Gold | $250 | Obsidian | $10,000 |
+| Platinum | $500 | Legendary | $20,000 |
+| Emerald | $1,000 | Mythic | $50,000 |
+| Sapphire | $2,000 | Cosmic | $100,000 |
 
 **This is not what you paid.** The banner itself says so ("at API prices, not the amount paid"): on a Pro or Max plan it is the API value of what you used, while the subscription price stays the same. It only covers the history still on your machine: Claude Code deletes transcripts older than 30 days unless you raise `cleanupPeriodDays` in its settings, so a 5- or 12-month window can show less than you really used. Responses from models without a known price are left out; `claude-stats` (without `push`) prints how many.
+
+### Top repositories
+
+`--repos` adds a ranked bar chart of the 5 repositories most tokens were spent in: for each one, the tokens processed there (input, output and cache, counted like the Tokens bar) and their share of the card's total. It follows `--range`.
+
+<img src="examples/repos.svg" alt="Top repositories chart" width="400" />
+
+Every response is filed under the working directory Claude Code was in when it was written:
+
+- inside a git repository (a subfolder or a worktree included), under the name of the repository's folder;
+- without git, under the name of the folder the session was started in;
+- sessions run from your home folder, a temp folder or an app-data folder are not shown: they count in the total only.
+
+The chart is off by default because **it puts those folder names on your public profile**. Leave some out with `--repos-exclude client-x,secret-project`; the next ones take their place. A local `claude-stats` run (without `push`) prints the top 5, so you can check the names before publishing.
 
 <details>
 <summary><strong>The book comparison</strong></summary>

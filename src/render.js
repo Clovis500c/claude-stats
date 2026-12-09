@@ -53,7 +53,11 @@ const I18N = {
     spent: (period) => `worth of usage · ${period}`, apiPrices: 'at API prices, not the amount paid',
     tokGenerated: 'Written by Claude', tokAdded: 'Added to context', tokReread: 'Re-read from cache',
     models: 'Models', byOutput: 'share of generated tokens',
-    tiers: { bronze: 'Bronze', silver: 'Silver', gold: 'Gold', diamond: 'Diamond', legendary: 'Legendary' },
+    repos: 'Top repositories', byTokens: 'share of tokens processed',
+    tiers: {
+      iron: 'Iron', bronze: 'Bronze', silver: 'Silver', gold: 'Gold', platinum: 'Platinum', emerald: 'Emerald', sapphire: 'Sapphire',
+      ruby: 'Ruby', amethyst: 'Amethyst', diamond: 'Diamond', obsidian: 'Obsidian', legendary: 'Legendary', mythic: 'Mythic', cosmic: 'Cosmic',
+    },
     tools: 'Top tools', other: 'Other',
   },
   fr: {
@@ -73,11 +77,16 @@ const I18N = {
     spent: (period) => `d'utilisation · ${period}`, apiPrices: 'au tarif API, pas le montant payé',
     tokGenerated: 'Écrits par Claude', tokAdded: 'Ajoutés au contexte', tokReread: 'Relus depuis le cache',
     models: 'Modèles', byOutput: 'part des tokens générés',
-    tiers: { bronze: 'Bronze', silver: 'Argent', gold: 'Or', diamond: 'Diamant', legendary: 'Légendaire' },
+    repos: 'Dépôts principaux', byTokens: 'part des tokens traités',
+    tiers: {
+      iron: 'Fer', bronze: 'Bronze', silver: 'Argent', gold: 'Or', platinum: 'Platine', emerald: 'Émeraude', sapphire: 'Saphir',
+      ruby: 'Rubis', amethyst: 'Améthyste', diamond: 'Diamant', obsidian: 'Obsidienne', legendary: 'Légendaire', mythic: 'Mythique', cosmic: 'Cosmique',
+    },
     tools: 'Outils les plus utilisés', other: 'Autres',
   },
 };
 
+const REPO_ROWS = 5; // repositories shown by the opt-in chart
 const FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif";
 const DEFAULT_ACCENT = '#d97757';
 
@@ -109,18 +118,29 @@ export function parseColor(s) {
 
 // Spend tiers by API value over the window: the more spent, the shinier the banner.
 // stops run left → right; text sits on the left, so the first stop sets the contrast.
-const TIERS = [
-  { min: 0, key: 'bronze', stops: ['#9a5a30', '#ad6a38', '#7a4220'], ink: '#ffffff', shine: 0.2, sparkles: 0 },
+// Metals first, then gems, then the flowing ones. White ink needs every stop it
+// crosses dark enough to read on, so the middle stop of those stays mid-toned.
+export const TIERS = [
+  { min: 0, key: 'iron', stops: ['#5b626c', '#6f7782', '#3f454d'], ink: '#ffffff', shine: 0.15, sparkles: 0 },
+  { min: 25, key: 'bronze', stops: ['#9a5a30', '#ad6a38', '#7a4220'], ink: '#ffffff', shine: 0.2, sparkles: 0 },
   { min: 100, key: 'silver', stops: ['#c3cad2', '#f4f6f8', '#9aa3ad'], ink: '#1f2328', shine: 0.55, sparkles: 0 },
-  { min: 500, key: 'gold', stops: ['#e9b949', '#f9e08a', '#c9962f'], ink: '#3b2a06', shine: 0.6, sparkles: 3, glow: '#f2c14e' },
-  { min: 1500, key: 'diamond', stops: ['#8fd3f7', '#e6f8ff', '#7f9cff'], ink: '#0b2540', shine: 0.75, sparkles: 5, glow: '#7fd3ff' },
-  // flowing rainbow: first and last stop match so the loop is seamless
-  { min: 5000, key: 'legendary', stops: ['#c2185b', '#6a1b9a', '#1565c0', '#00897b', '#c2185b'], ink: '#ffffff', shine: 0.35, sparkles: 7, glow: '#b06cff', flow: true },
+  { min: 250, key: 'gold', stops: ['#e9b949', '#f9e08a', '#c9962f'], ink: '#3b2a06', shine: 0.6, sparkles: 2, glow: '#f2c14e' },
+  { min: 500, key: 'platinum', stops: ['#cfdde0', '#f6fbfc', '#9fb4ba'], ink: '#14272d', shine: 0.7, sparkles: 3, glow: '#bfe3ea' },
+  { min: 1000, key: 'emerald', stops: ['#0c7a53', '#17996a', '#075c3d'], ink: '#ffffff', shine: 0.4, sparkles: 3, glow: '#2fd08f' },
+  { min: 2000, key: 'sapphire', stops: ['#1a4fc4', '#2f6fe6', '#123a94'], ink: '#ffffff', shine: 0.4, sparkles: 4, glow: '#4f8dff' },
+  { min: 3500, key: 'ruby', stops: ['#b01235', '#d42a50', '#7c0c26'], ink: '#ffffff', shine: 0.4, sparkles: 4, glow: '#ff5577' },
+  { min: 5000, key: 'amethyst', stops: ['#6a2fb5', '#8848d8', '#48207f'], ink: '#ffffff', shine: 0.45, sparkles: 5, glow: '#a86bff' },
+  { min: 7500, key: 'diamond', stops: ['#8fd3f7', '#e6f8ff', '#7f9cff'], ink: '#0b2540', shine: 0.75, sparkles: 5, glow: '#7fd3ff' },
+  { min: 10000, key: 'obsidian', stops: ['#15131c', '#3b3154', '#0a090e'], ink: '#ffffff', shine: 0.5, sparkles: 6, glow: '#8a5cff' },
+  // flowing gradients: first and last stop match so the loop is seamless
+  { min: 20000, key: 'legendary', stops: ['#c2185b', '#6a1b9a', '#1565c0', '#00897b', '#c2185b'], ink: '#ffffff', shine: 0.35, sparkles: 7, glow: '#b06cff', flow: true },
+  { min: 50000, key: 'mythic', stops: ['#b3261e', '#c2410c', '#a21caf', '#5b21b6', '#b3261e'], ink: '#ffffff', shine: 0.4, sparkles: 8, glow: '#ff6a3d', flow: true },
+  { min: 100000, key: 'cosmic', stops: ['#0b1026', '#1d3a8f', '#0f766e', '#6d28d9', '#0b1026'], ink: '#ffffff', shine: 0.45, sparkles: 10, glow: '#5eead4', flow: true },
 ];
 export const spendTier = (usd) => TIERS.findLast((x) => usd >= x.min);
 
 // Sparkle spots as fractions of the banner, kept off the text and the tier pill.
-const SPARKS = [[0.68, 0.22, 6.5], [0.72, 0.8, 4.5], [0.63, 0.88, 4], [0.79, 0.15, 5], [0.6, 0.12, 3.5], [0.9, 0.84, 5], [0.97, 0.2, 4]];
+const SPARKS = [[0.68, 0.22, 6.5], [0.72, 0.8, 4.5], [0.63, 0.88, 4], [0.79, 0.15, 5], [0.6, 0.12, 3.5], [0.9, 0.84, 5], [0.97, 0.2, 4], [0.52, 0.1, 3], [0.84, 0.9, 3.5], [0.46, 0.9, 3]];
 const star = (x, y, r) => `M${x} ${y - r}Q${x} ${y} ${x + r} ${y}Q${x} ${y} ${x} ${y + r}Q${x} ${y} ${x - r} ${y}Q${x} ${y} ${x} ${y - r}Z`;
 
 // SVG can't measure text; a rough per-character width is enough for layout.
@@ -136,7 +156,7 @@ export function renderCard(stats, counts, opts = {}) {
   const {
     theme = 'dark', lang = 'en', name, title, now = new Date(),
     palette = 'blue', accent = DEFAULT_ACCENT, transparent = false,
-    weeks = 26, hide = [], tiles: tileKeys = DEFAULT_TILES, cost = null,
+    weeks = 26, hide = [], tiles: tileKeys = DEFAULT_TILES, cost = null, repos = null,
   } = opts;
   const c = THEMES[theme] || THEMES.dark;
   const t = I18N[lang] || I18N.en;
@@ -362,6 +382,27 @@ export function renderCard(stats, counts, opts = {}) {
     const parts = stats.models.slice(0, 3).map((m, i) => ({ label: prettyModel(m.model), value: m.output, note: pct(m.output / total), color: colors[i] }));
     if (rest > 0) parts.push({ label: t.other, value: rest, note: pct(rest / total), color: colors[3] });
     stacked(parts);
+  }
+
+  // ---- Top repositories (opt-in: their names become public), as ranked bars ----
+  // One measure, so one color; every row carries its own numbers.
+  const skip = (repos?.exclude || []).map((n) => n.toLowerCase());
+  const repoRows = repos ? (stats.repos || []).filter((r) => r.tokens > 0 && !skip.includes(r.repo.toLowerCase())).slice(0, REPO_ROWS) : [];
+  if (repoRows.length) {
+    section(t.repos, t.byTokens);
+    const nameW = 150, valueW = 92, bx = pad + nameW, bw = inner - nameW - valueW;
+    const top = repoRows[0].tokens;
+    repoRows.forEach((r, i) => {
+      const ry = y + 12 + i * 20;
+      let label = r.repo;
+      while (label.length > 4 && textW(label, 11) > nameW - 10) label = `${label.slice(0, -2)}…`;
+      text(pad, ry + 8, label, { size: 11, fill: c.value });
+      // square at the baseline, rounded at the data end
+      const w = Math.max(4, (r.tokens / top) * bw);
+      out.push(`<path d="M${bx} ${ry}h${+(w - 4).toFixed(1)}a4 4 0 0 1 0 8h${+(4 - w).toFixed(1)}z" fill="${acc}"/>`);
+      out.push(`<text x="${W - pad}" y="${ry + 8}" font-size="11" text-anchor="end" fill="${c.muted}"><tspan font-weight="600" fill="${c.value}">${esc(compact(r.tokens))}</tspan> · ${esc(pct(r.tokens / (stats.tokensTotal || 1)))}</text>`);
+    });
+    y += 12 + repoRows.length * 20 - 10;
   }
 
   // ---- Top tools, as chips ----

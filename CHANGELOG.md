@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `--repos`: optional chart of the 5 repositories most tokens were spent in, with the tokens processed in each and their share of the total (off by default, since it shows repository names on your public profile). `--repos-exclude <list>` leaves some out. Also asked by `setup`, remembered by the automatic refresh, added up across computers with `--sync-dir`, and printed by a local run.
+- Nine new spend tiers, 14 in all: Iron, Bronze, Silver, Gold, Platinum, Emerald, Sapphire, Ruby, Amethyst, Diamond, Obsidian, Legendary, Mythic and Cosmic. A local run prints the tier next to the cost.
+
+### Changed
+- The tier thresholds are spread over the new ladder, so a card can change tier at the same amount: Bronze now starts at $25, Gold at $250, Diamond at $7,500 and Legendary at $20,000 (see the README for the full table).
+- The parse cache is rebuilt once after the update (about 15 s), to learn which repository each response was written in. Snapshots written by an older version still add up; their tokens are just not shown per repository until that computer updates.
+
 ## [0.10.1] - 2026-10-23
 
 ### Changed

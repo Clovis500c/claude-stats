@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { renderCard, prettyModel, compact, parseColor, spendTier, SECTIONS } from '../src/render.js';
+import { renderCard, prettyModel, compact, parseColor, spendTier, TIERS, SECTIONS } from '../src/render.js';
 import { pickBook } from '../src/books.js';
 
 const stats = {
@@ -45,16 +45,44 @@ test('the spend banner only appears when asked for', () => {
   assert.ok(svg.includes('$1,235'));
   assert.ok(svg.includes('worth of usage · last 30 days'));
   assert.ok(svg.includes('not the amount paid'));
-  assert.ok(svg.includes('GOLD'));
-  assert.ok(renderCard(stats, counts, { now, lang: 'fr', cost: { usd: 9000, period: '30d', days: 30 } }).includes('LÉGENDAIRE'));
-  // the tier follows the amount over the chosen window: $6,100 over 12 months is Legendary
+  assert.ok(svg.includes('EMERALD'));
+  assert.ok(renderCard(stats, counts, { now, lang: 'fr', cost: { usd: 25000, period: '30d', days: 30 } }).includes('LÉGENDAIRE'));
+  // the tier follows the amount over the chosen window: $6,100 over 12 months is Amethyst
   const year = renderCard(stats, counts, { now, lang: 'fr', cost: { usd: 6100, period: '1y', days: 365 } });
-  assert.ok(year.includes('12 derniers mois') && year.includes('pas le montant payé') && year.includes('LÉGENDAIRE'));
+  assert.ok(year.includes('12 derniers mois') && year.includes('pas le montant payé') && year.includes('AMÉTHYSTE'));
 });
 
 test('spend tiers climb with the cost', () => {
-  assert.deepEqual([0, 99, 100, 500, 1500, 5000, 1e6].map((usd) => spendTier(usd).key),
-    ['bronze', 'bronze', 'silver', 'gold', 'diamond', 'legendary', 'legendary']);
+  assert.deepEqual([0, 24, 25, 100, 250, 500, 1000, 2000, 3500, 5000, 7500, 1e4, 2e4, 5e4, 1e5, 1e7].map((usd) => spendTier(usd).key),
+    ['iron', 'iron', 'bronze', 'silver', 'gold', 'platinum', 'emerald', 'sapphire', 'ruby', 'amethyst', 'diamond', 'obsidian', 'legendary', 'mythic', 'cosmic', 'cosmic']);
+});
+
+test('every spend tier renders, named in both languages', () => {
+  let min = -1;
+  for (const tier of TIERS) {
+    assert.ok(tier.min > min, `${tier.key} starts above the tier before it`);
+    min = tier.min;
+    for (const lang of ['en', 'fr']) {
+      const svg = renderCard(stats, counts, { now, lang, cost: { usd: tier.min, period: '30d', days: 30 } });
+      assert.ok(!svg.includes('UNDEFINED') && !svg.includes('NaN'), `${tier.key} ${lang}`);
+    }
+    assert.equal(/^#[0-9a-f]{6}$/.test(tier.ink), true);
+    if (tier.flow) assert.equal(tier.stops[0], tier.stops.at(-1)); // seamless loop
+  }
+});
+
+test('the repository chart only appears when asked for', () => {
+  const withRepos = { ...stats, repos: [{ repo: 'alpha', tokens: 6e7 }, { repo: 'beta', tokens: 2e7 }, { repo: '<b>', tokens: 1e7 }, { repo: 'd', tokens: 4 }, { repo: 'e', tokens: 3 }, { repo: 'sixth', tokens: 2 }] };
+  assert.ok(!renderCard(withRepos, counts, { now }).includes('Top repositories'));
+  const svg = renderCard(withRepos, counts, { now, repos: {} });
+  assert.ok(svg.includes('Top repositories') && svg.includes('>alpha<') && svg.includes('>60M<'));
+  assert.ok(svg.includes('&#60;b&#62;') && !svg.includes('<b>')); // names are escaped
+  assert.ok(!svg.includes('>sixth<')); // top 5 only
+  assert.ok(!svg.includes('NaN'));
+  const fr = renderCard(withRepos, counts, { now, lang: 'fr', repos: { exclude: ['alpha'] } });
+  assert.ok(fr.includes('Dépôts principaux') && !fr.includes('>alpha<') && fr.includes('>sixth<'));
+  // nothing to show: no empty section
+  assert.ok(!renderCard(stats, counts, { now, repos: {} }).includes('Top repositories'));
 });
 
 test('helpers', () => {

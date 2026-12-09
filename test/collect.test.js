@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loadEvents, aggregate, dailyCounts, readCache, writeCache } from '../src/collect.js';
+import { loadEvents, aggregate, dailyCounts, readCache, writeCache, repoName } from '../src/collect.js';
 import { totalCost } from '../src/pricing.js';
 
 // Writes one transcript file and returns the projects folder holding it.
@@ -67,6 +67,44 @@ test('messages and tokens are counted per line, like the Claude app', () => {
   assert.equal(stats.messages, 4); // subagent line left out
   assert.equal(stats.tokens.output, 300); // 3 assistant lines, subagent included
   assert.equal(totalCost(loadEvents(dir), { now: new Date(ts) }).usd > 0, true);
+});
+
+test('a working directory is named after its repository', () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cuc-')));
+  const repo = path.join(root, 'my-repo');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  fs.mkdirSync(path.join(repo, 'apps', 'web'), { recursive: true });
+  assert.equal(repoName(repo), 'my-repo');
+  assert.equal(repoName(path.join(repo, 'apps', 'web')), 'my-repo'); // a subfolder
+  assert.equal(repoName(path.join(repo, 'gone', 'deeper')), 'my-repo'); // a folder deleted since
+  assert.equal(repoName(path.join(repo, '.claude', 'worktrees', 'agent-1', 'apps')), 'my-repo'); // Claude Code's worktrees
+  // a linked worktree elsewhere counts for its main repository
+  const linked = path.join(root, 'linked');
+  fs.mkdirSync(linked);
+  fs.writeFileSync(path.join(linked, '.git'), `gitdir: ${repo.replaceAll('\\', '/')}/.git/worktrees/linked\n`);
+  assert.equal(repoName(linked), 'my-repo');
+  // no repository and no name that means anything: left out
+  assert.equal(repoName(path.join(root, 'scratch')), null);
+  assert.equal(repoName(os.homedir()), null);
+  assert.equal(repoName(path.dirname(os.homedir())), null);
+  assert.equal(repoName(undefined), null);
+});
+
+test('tokens are added up per repository', () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cuc-')));
+  for (const name of ['big', 'small']) fs.mkdirSync(path.join(root, name, '.git'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'other', 'BIG', '.git'), { recursive: true }); // same name, another spelling
+  const at = (name) => ({ cwd: path.join(root, name) });
+  const dir = fixture([
+    { ...assistant('m1', [{ type: 'text', text: 'a' }]), ...at('small') },
+    { ...assistant('m2', [{ type: 'text', text: 'b' }]), ...at('big') },
+    { ...assistant('m4', [{ type: 'text', text: 'e' }]), ...at(path.join('other', 'BIG')) },
+    { ...assistant('m2', [{ type: 'text', text: 'c' }]), ...at('big') }, // every line counts, like the card's tokens
+    assistant('m3', [{ type: 'text', text: 'd' }]), // no working directory: in the total only
+  ]);
+  const stats = aggregate(loadEvents(dir));
+  assert.deepEqual(stats.repos, [{ repo: 'big', tokens: 3345 }, { repo: 'small', tokens: 1115 }]);
+  assert.equal(stats.tokensTotal, 5 * 1115);
 });
 
 test('peak hour is the hour most sessions start at', () => {
