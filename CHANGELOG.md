@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- On macOS, a session run from a temp folder could be named in the repositories chart: the temp folder is now recognized under both of its paths (`/var/…` and `/private/var/…`).
+
 ## [0.11.0] - 2026-12-09
 
 ### Added

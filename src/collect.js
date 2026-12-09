@@ -62,7 +62,10 @@ const within = (p, dir) => { const r = path.relative(dir, p); return !r.startsWi
 // temp folders, and app data or dot folders inside the home folder.
 function anonymous(dir) {
   const home = os.homedir();
-  if (within(home, dir) || within(dir, os.tmpdir())) return true;
+  // macOS reaches its temp folder through a link (/var → /private/var): match both spellings
+  const tmp = [os.tmpdir()];
+  try { tmp.push(fs.realpathSync(tmp[0])); } catch { /* no temp folder to resolve */ }
+  if (within(home, dir) || tmp.some((t) => within(dir, t))) return true;
   return within(dir, home) && path.relative(home, dir).split(path.sep).some((s) => s.startsWith('.') || s === 'AppData' || s === 'Library');
 }
 

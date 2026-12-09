@@ -85,6 +85,7 @@ test('a working directory is named after its repository', () => {
   assert.equal(repoName(linked), 'my-repo');
   // no repository and no name that means anything: left out
   assert.equal(repoName(path.join(root, 'scratch')), null);
+  assert.equal(repoName(path.join(os.tmpdir(), 'cuc-scratch-as-reported')), null); // the temp folder's other spelling (macOS)
   assert.equal(repoName(os.homedir()), null);
   assert.equal(repoName(path.dirname(os.homedir())), null);
   assert.equal(repoName(undefined), null);
