@@ -222,7 +222,7 @@ The spend banner is always de-duplicated: it estimates what was actually billed.
 
 ### Spend banner
 
-`--cost` adds a banner with the cost of your Claude Code usage over the last 30 days, 5 months or 12 months (`--cost-period 30d|5m|1y`; months are calendar months), **estimated at Anthropic API list prices**, like Claude Code's own cost display. Each response is priced by model: input, cache writes (1.25× input for the 5-minute cache, 2× for the 1-hour cache), cache reads, output, fast mode (2×) and web searches ($10 per 1,000). Subagents are included.
+`--cost` adds a banner with the cost of your Claude Code usage over the last 30 days, 5 months or 12 months (`--cost-period 30d|5m|1y`; months are calendar months), **estimated at Anthropic API list prices**, like Claude Code's own cost display. Each response is priced by model: input, cache writes (1.25× input for the 5-minute cache, 2× for the 1-hour cache), cache reads, output, fast mode (2×) and web searches ($10 per 1,000). A Claude Haiku 5.5 request whose prompt is over 100,000 tokens pays that model's higher prices. Subagents are included.
 
 The banner's look climbs with the amount over the window you picked, through 14 tiers: metals, then gems, then flowing gradients. The glint and sparkles are animated, and stay still for visitors who prefer reduced motion.
 

@@ -10,6 +10,10 @@ All notable changes to this project are documented here. The format follows
 - `--repos`: optional chart of the 5 repositories most tokens were spent in, with the tokens processed in each and their share of the total (off by default, since it shows repository names on your public profile). `--repos-exclude <list>` leaves some out. Also asked by `setup`, remembered by the automatic refresh, added up across computers with `--sync-dir`, and printed by a local run.
 - Nine new spend tiers, 14 in all: Iron, Bronze, Silver, Gold, Platinum, Emerald, Sapphire, Ruby, Amethyst, Diamond, Obsidian, Legendary, Mythic and Cosmic. A local run prints the tier next to the cost.
 
+### Fixed
+- The spend banner now prices Claude Haiku 5.5 (its responses were left out as an unknown model), with its higher prices for requests whose prompt is over 100,000 tokens.
+- Claude Fable 5.2 and Claude Mythos 5.2 are priced at their own rates ($8 / $40 per million tokens, cache reads $0.20) instead of Claude Fable 5's, and Claude Sonnet 5.5 cache reads at $0.10 instead of $0.20. The amount shown goes down for a history that used them.
+
 ### Changed
 - The tier thresholds are spread over the new ladder, so a card can change tier at the same amount: Bronze now starts at $25, Gold at $250, Diamond at $7,500 and Legendary at $20,000 (see the README for the full table).
 - The parse cache is rebuilt once after the update (about 15 s), to learn which repository each response was written in. Snapshots written by an older version still add up; their tokens are just not shown per repository until that computer updates.
